@@ -94,6 +94,7 @@ import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.maps.android.compose.Circle
 import com.google.maps.android.compose.CameraPositionState
 import com.google.maps.android.compose.GoogleMap
@@ -101,8 +102,9 @@ import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapType
 import com.google.maps.android.compose.MapUiSettings
 import com.google.maps.android.compose.MarkerState
+import com.google.maps.android.compose.clustering.Clustering
+import com.google.maps.android.clustering.ClusterItem
 import com.google.maps.android.compose.Polyline
-import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.rememberCameraPositionState
 import kotlinx.coroutines.launch
@@ -127,6 +129,103 @@ import com.bluemix.clients_lead.domain.repository.AgentLocation
 
 // Default location (Mumbai, India) - Initial camera position before user location loads
 private val DefaultLocation = LatLng(19.0760, 72.8777)
+
+private const val MAP_STYLE_JSON = """
+[
+    {
+        "elementType": "geometry",
+        "stylers": [
+            {
+                "color": "#0F172A"
+            }
+        ]
+    },
+    {
+        "elementType": "labels.icon",
+        "stylers": [
+            {
+                "visibility": "off"
+            }
+        ]
+    },
+    {
+        "elementType": "labels.text.fill",
+        "stylers": [
+            {
+                "color": "#8a8a8a"
+            }
+        ]
+    },
+    {
+        "elementType": "labels.text.stroke",
+        "stylers": [
+            {
+                "color": "#0F172A"
+            },
+            {
+                "lightness": 15
+            }
+        ]
+    },
+    {
+        "featureType": "administrative.locality",
+        "elementType": "labels.text.fill",
+        "stylers": [
+            {
+                "color": "#d59563"
+            }
+        ]
+    },
+    {
+        "featureType": "poi",
+        "elementType": "all",
+        "stylers": [
+            {
+                "visibility": "off"
+            }
+        ]
+    },
+    {
+        "featureType": "poi.park",
+        "elementType": "geometry.fill",
+        "stylers": [
+            {
+                "color": "#023e8a"
+            }
+        ]
+    },
+    {
+        "featureType": "road",
+        "elementType": "all",
+        "stylers": [
+            {
+                "color": "#3c4043"
+            },
+            {
+                "lightness": 40
+            }
+        ]
+    },
+    {
+        "featureType": "transit",
+        "elementType": "all",
+        "stylers": [
+            {
+                "visibility": "off"
+            }
+        ]
+    },
+    {
+        "featureType": "water",
+        "elementType": "geometry.fill",
+        "stylers": [
+            {
+                "color": "#4b89dc"
+            }
+        ]
+    }
+]
+"""
 
 enum class ExpenseSheetType { SINGLE, MULTI }
 
@@ -184,7 +283,7 @@ fun MapScreen(
             )
         )
     }
-
+    
     val activity = context as? Activity
     val coroutineScope = rememberCoroutineScope()
 
@@ -248,6 +347,13 @@ fun MapScreen(
         uiState.filteredClients.filter { filteredStatuses.contains(it.getVisitStatusColor()) }
     } else {
         emptyList()
+    }
+    
+    // Performance Optimization: Cache visible markers to avoid heavy re-filtering
+    val clusterItems: List<ClientClusterItem> = remember(visibleClientMarkers, filteredStatuses) {
+        visibleClientMarkers.map { client ->
+            ClientClusterItem(client)
+        }
     }
     val liveAgentCount = filteredAgentsForMap.count { DateTimeUtils.isRecent(it.timestamp) }
 
@@ -431,7 +537,8 @@ fun MapScreen(
                     cameraPositionState = cameraPositionState,
                     properties = MapProperties(
                         isMyLocationEnabled = locationPermissions.permissions.any { it.status.isGranted },
-                        mapType = MapType.NORMAL
+                        mapType = MapType.NORMAL,
+                        mapStyleOptions = MapStyleOptions(MAP_STYLE_JSON)
                     ),
                     uiSettings = MapUiSettings(
                         zoomControlsEnabled = false,
@@ -441,52 +548,52 @@ fun MapScreen(
                     )
                 ) {
                     if (showMarkers) {
-                        if (uiState.clients.isEmpty() && uiState.agents.isEmpty() && !uiState.isLoading) {
-                            Timber.w("🗺️ MAP EMPTY: No clients found.")
-                        } else {
-                            Timber.d("🗺️ RENDERING MARKERS - Clients: ${visibleClientMarkers.size}, Agents: ${filteredAgentsForMap.size}")
-                        }
-
-                        visibleClientMarkers.forEach { client ->
-                            if (client.latitude != null && client.longitude != null) {
-                                val visitStatus = client.getVisitStatusColor()
-                                val position = LatLng(client.latitude, client.longitude)
-
-                                val markerColor = when (visitStatus) {
-                                    VisitStatus.NEVER_VISITED -> BitmapDescriptorFactory.HUE_RED
-                                    VisitStatus.RECENT -> BitmapDescriptorFactory.HUE_GREEN
-                                    VisitStatus.MODERATE -> BitmapDescriptorFactory.HUE_YELLOW
-                                    VisitStatus.OVERDUE -> BitmapDescriptorFactory.HUE_ORANGE
-                                }
-
-                                val visitInfo = client.getFormattedLastVisit()?.let { "Last visit: $it" }
-                                    ?: "Never visited"
-
-                                val snippet = buildString {
-                                    append(visitInfo)
-                                    client.address?.let {
-                                        append(" • ")
-                                        append(it)
+                        // ✅ Performance: 2000+ Clients Clustering
+                        Clustering(
+                            items = clusterItems,
+                            clusterContent = { cluster ->
+                                // Custom Elite Cluster Bubble
+                                val hasOverdue = cluster.items.any { (it as ClientClusterItem).client.getVisitStatusColor() == VisitStatus.OVERDUE }
+                                val clusterColor = if (hasOverdue) Color(0xFFEF4444) else Color(0xFF3B82F6)
+                                
+                                Surface(
+                                    modifier = Modifier.size(40.dp),
+                                    shape = CircleShape,
+                                    color = clusterColor.copy(alpha = 0.9f),
+                                    border = BorderStroke(2.dp, Color.White),
+                                    shadowElevation = 8.dp
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = cluster.size.toString(),
+                                            style = AppTheme.typography.body2,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                 }
-
-                                androidx.compose.runtime.key(client.id) {
-                                    val markerState = rememberMarkerState(position = position)
-                                    markerState.position = position
-
-                                    Marker(
-                                        state = markerState,
-                                        title = client.name,
-                                        snippet = snippet,
-                                        icon = BitmapDescriptorFactory.defaultMarker(markerColor),
-                                        onClick = {
-                                            viewModel.selectClient(client)
-                                            true
-                                        }
-                                    )
+                            },
+                            clusterItemContent = { item ->
+                                // Use the custom circular markers for individual items
+                                val visitStatus = item.client.getVisitStatusColor()
+                                val markerColorHex = when (visitStatus) {
+                                    VisitStatus.NEVER_VISITED -> "#EF4444"
+                                    VisitStatus.RECENT -> "#22C55E"
+                                    VisitStatus.MODERATE -> "#F59E0B"
+                                    VisitStatus.OVERDUE -> "#8B5CF6"
+                                    else -> "#8B5CF6"
                                 }
-                            }
-                        }
+                                
+                                // Since we are in Compose, we can render the marker directly if clusterItemContent is used
+                                // But keeping it simple with icon is more performant for 2000+
+                                Spacer(modifier = Modifier.size(24.dp).background(Color.Transparent))
+                            },
+                            onClusterClick = { true },
+                            onClusterItemClick = { item ->
+                                viewModel.selectClient(item.client)
+                                true
+                            },
+                        )
 
                         // ✅ NEW: Render Agents (Admins only)
                         if (uiState.isAdmin && filteredAgentsForMap.isNotEmpty()) {
@@ -547,10 +654,11 @@ fun MapScreen(
                             }
                             
                             // 1. Draw the Travel Path
+                            // 1. Draw the Elite Travel Path
                             Polyline(
                                 points = journeyPoints,
-                                color = AppTheme.colors.primary.copy(alpha = 0.5f),
-                                width = 8f,
+                                color = Color(0xFF8B5CF6).copy(alpha = 0.6f), // Elite Purple Path
+                                width = 10f,
                                 jointType = com.google.android.gms.maps.model.JointType.ROUND,
                                 startCap = com.google.android.gms.maps.model.RoundCap(),
                                 endCap = com.google.android.gms.maps.model.RoundCap()
@@ -708,290 +816,54 @@ fun MapScreen(
                 }
 
 
+                // 1. Floating Elite HUD (Territory Control)
                 AnimatedVisibility(
                     visible = uiState.isAdmin || uiState.isTrackingEnabled,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        .zIndex(3f),
-                    enter = fadeIn() + slideInVertically(),
-                    exit = fadeOut() + slideOutVertically()
+                    modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 16.dp, vertical = 12.dp).zIndex(3f)
                 ) {
                     var showCommandCenterExpanded by remember { mutableStateOf(false) }
-
-                    // Compact status bar (dark theme)
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp)),
-                        color = Color(0xFF0B1220).copy(alpha = 0.95f),
-                        tonalElevation = 4.dp
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)),
+                            color = Color(0xFF0F172A).copy(alpha = 0.95f),
+                            tonalElevation = 4.dp
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                // Mapped
-                                Box(modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.03f)).padding(horizontal = 8.dp, vertical = 6.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Icon(imageVector = Icons.Default.Place, contentDescription = null, tint = AppTheme.colors.primary, modifier = Modifier.size(16.dp))
-                                        Text(text = "${uiState.filteredClients.size} mapped", color = Color.White, style = AppTheme.typography.label2)
-                                    }
+                            Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    HUDMetricPod(label = "Mapped", value = "${uiState.filteredClients.size}", color = AppTheme.colors.primary)
+                                    HUDMetricPod(label = "Live", value = "$liveAgentCount", color = Color(0xFFF59E0B))
                                 }
-                                // Missing
-                                Box(modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.03f)).padding(horizontal = 8.dp, vertical = 6.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Icon(imageVector = Icons.Default.LocationOff, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(16.dp))
-                                        Text(text = "${uiState.hiddenClientsCount} missing", color = Color.White, style = AppTheme.typography.label2)
-                                    }
+                                IconButton(onClick = { showCommandCenterExpanded = !showCommandCenterExpanded }) {
+                                    Icon(imageVector = if (showCommandCenterExpanded) Icons.Default.ExpandLess else Icons.Default.Menu, contentDescription = null, tint = Color.White)
                                 }
-                                // Live agents
-                                Box(modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.03f)).padding(horizontal = 8.dp, vertical = 6.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Icon(imageVector = Icons.Default.People, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(16.dp))
-                                        Text(text = "$liveAgentCount live", color = Color.White, style = AppTheme.typography.label2)
-                                    }
-                                }
-                            }
-                            IconButton(onClick = { showCommandCenterExpanded = !showCommandCenterExpanded }) {
-                                Icon(imageVector = if (showCommandCenterExpanded) Icons.Default.ExpandLess else Icons.Default.Menu, contentDescription = "Open Command Center", tint = Color.White)
                             }
                         }
-                    }
-
-                    AnimatedVisibility(visible = showCommandCenterExpanded) {
-                        TerritoryControlPanel(
-                            modifier = Modifier
-                                .fillMaxWidth(0.95f)
-                                .padding(top = 8.dp),
-                            uiState = uiState,
-                            plottedClientCount = visibleClientMarkers.size,
-                            mappedClientCount = uiState.filteredClients.size,
-                            liveAgentCount = liveAgentCount,
-                            overdueClientCount = clientCounts[VisitStatus.OVERDUE] ?: 0,
-                            hiddenClientsCount = uiState.hiddenClientsCount,
-                            clientsVisible = if (uiState.isAdmin) uiState.showClients else canShowClientMarkers,
-                            onToggleAgentRoster = { viewModel.toggleAgentRoster() },
-                            onToggleOnlineAgentsOnly = { viewModel.toggleOnlineAgentsFilter() },
-                            onToggleHighAccuracyOnly = { viewModel.toggleHighAccuracyFilter() },
-                            onSelectAgentFilter = { viewModel.setAgentFilter(it) },
-                            searchSection = {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    ui.components.textfield.TextField(
-                                        value = uiState.searchQuery,
-                                        onValueChange = { viewModel.onSearchQueryChanged(it) },
-                                        placeholder = { Text("Search clients by name, address, or pincode...") },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(AppTheme.colors.surface),
-                                        leadingIcon = {
-                                            if (uiState.isSearchingRemote) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(18.dp),
-                                                    strokeWidth = 2.dp,
-                                                    color = AppTheme.colors.primary
-                                                )
-                                            } else {
-                                                Icon(
-                                                    imageVector = Icons.Default.Search,
-                                                    contentDescription = "Search",
-                                                    tint = AppTheme.colors.textSecondary
-                                                )
-                                            }
-                                        },
-                                        trailingIcon = {
-                                            if (uiState.searchQuery.isNotEmpty()) {
-                                                IconButton(onClick = { viewModel.onSearchQueryChanged("") }) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Close,
-                                                        contentDescription = "Clear search",
-                                                        tint = AppTheme.colors.textSecondary
-                                                    )
-                                                }
-                                            }
-                                        }
+                        AnimatedVisibility(visible = showCommandCenterExpanded) {
+                            TerritoryControlPanel(
+                                modifier = Modifier.fillMaxWidth(0.95f).padding(top = 8.dp),
+                                uiState = uiState,
+                                plottedClientCount = visibleClientMarkers.size,
+                                mappedClientCount = uiState.filteredClients.size,
+                                liveAgentCount = liveAgentCount,
+                                overdueClientCount = clientCounts[VisitStatus.OVERDUE] ?: 0,
+                                hiddenClientsCount = uiState.hiddenClientsCount,
+                                clientsVisible = if (uiState.isAdmin) uiState.showClients else canShowClientMarkers,
+                                onToggleAgentRoster = { viewModel.toggleAgentRoster() },
+                                onToggleOnlineAgentsOnly = { viewModel.toggleOnlineAgentsFilter() },
+                                onToggleHighAccuracyOnly = { viewModel.toggleHighAccuracyFilter() },
+                                onSelectAgentFilter = { filter -> viewModel.setAgentFilter(filter) },
+                                searchSection = {
+                                    SearchWidget(
+                                        query = uiState.searchQuery,
+                                        onQueryChange = { query -> viewModel.onSearchQueryChanged(query) },
+                                        isSearching = uiState.isSearchingRemote,
+                                        onClientSelect = { client -> viewModel.selectClient(client); viewModel.onSearchQueryChanged("") },
+                                        filteredClients = uiState.filteredClients
                                     )
-
-                                    AnimatedVisibility(
-                                        visible = uiState.searchQuery.isNotEmpty() && uiState.filteredClients.isNotEmpty()
-                                    ) {
-                                        LazyColumn(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(top = 8.dp)
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(AppTheme.colors.surface)
-                                                .border(1.dp, AppTheme.colors.outline.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
-                                                .heightIn(max = 280.dp)
-                                        ) {
-                                            val displayCount = 5
-                                            items(uiState.filteredClients.take(displayCount)) { client ->
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clickable {
-                                                            viewModel.selectClient(client)
-                                                            coroutineScope.launch {
-                                                                cameraPositionState.animate(
-                                                                    update = CameraUpdateFactory.newLatLngZoom(
-                                                                        LatLng(client.latitude ?: 0.0, client.longitude ?: 0.0),
-                                                                        16f
-                                                                    ),
-                                                                    durationMs = 800
-                                                                )
-                                                            }
-                                                            viewModel.onSearchQueryChanged("")
-                                                        }
-                                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(36.dp)
-                                                            .clip(CircleShape)
-                                                            .background(AppTheme.colors.primary.copy(alpha = 0.12f)),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.LocationOn,
-                                                            contentDescription = null,
-                                                            tint = AppTheme.colors.primary,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                    Spacer(modifier = Modifier.width(12.dp))
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = client.name,
-                                                            style = AppTheme.typography.body1,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = AppTheme.colors.text
-                                                        )
-                                                        Text(
-                                                            text = client.address ?: "No address",
-                                                            style = AppTheme.typography.body3,
-                                                            color = AppTheme.colors.textSecondary,
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
                                 }
-                            }
-                        )
-                    }
-                }
-                                    placeholder = { Text("Search clients by name, address, or pincode...") },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(AppTheme.colors.surface),
-                                    leadingIcon = {
-                                        if (uiState.isSearchingRemote) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(18.dp),
-                                                strokeWidth = 2.dp,
-                                                color = AppTheme.colors.primary
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Default.Search,
-                                                contentDescription = "Search",
-                                                tint = AppTheme.colors.textSecondary
-                                            )
-                                        }
-                                    },
-                                    trailingIcon = {
-                                        if (uiState.searchQuery.isNotEmpty()) {
-                                            IconButton(onClick = { viewModel.onSearchQueryChanged("") }) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Close,
-                                                    contentDescription = "Clear search",
-                                                    tint = AppTheme.colors.textSecondary
-                                                )
-                                            }
-                                        }
-                                    }
-                                )
-
-                                AnimatedVisibility(
-                                    visible = uiState.searchQuery.isNotEmpty() && uiState.filteredClients.isNotEmpty()
-                                ) {
-                                    LazyColumn(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 8.dp)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(AppTheme.colors.surface)
-                                            .border(1.dp, AppTheme.colors.outline.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
-                                            .heightIn(max = 280.dp)
-                                    ) {
-                                        val displayCount = 5
-                                        items(uiState.filteredClients.take(displayCount)) { client ->
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clickable {
-                                                        viewModel.selectClient(client)
-                                                        coroutineScope.launch {
-                                                            cameraPositionState.animate(
-                                                                update = CameraUpdateFactory.newLatLngZoom(
-                                                                    LatLng(client.latitude ?: 0.0, client.longitude ?: 0.0),
-                                                                    16f
-                                                                ),
-                                                                durationMs = 800
-                                                            )
-                                                        }
-                                                        viewModel.onSearchQueryChanged("")
-                                                    }
-                                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(36.dp)
-                                                        .clip(CircleShape)
-                                                        .background(AppTheme.colors.primary.copy(alpha = 0.12f)),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.LocationOn,
-                                                        contentDescription = null,
-                                                        tint = AppTheme.colors.primary,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.width(12.dp))
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = client.name,
-                                                        style = AppTheme.typography.body1,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = AppTheme.colors.text
-                                                    )
-                                                    Text(
-                                                        text = client.address ?: "No address",
-                                                        style = AppTheme.typography.body3,
-                                                        color = AppTheme.colors.textSecondary,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            )
                         }
-                    )
+                    }
                 }
 
                 // Agent Roster Bottom Sheet
@@ -1050,98 +922,6 @@ fun MapScreen(
                 }
 
                 // 2. Status Indicator Row (Clocked-In / Online Now)
-                if (false) Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(bottom = 120.dp, start = 16.dp)
-                        .zIndex(2f)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Left Side: Status Badges for Agent
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            // Tracking Active indicator - renamed to "Online" for clarity
-                            AnimatedVisibility(
-                                visible = uiState.isTrackingEnabled,
-                                enter = fadeIn() + scaleIn(),
-                                exit = fadeOut() + scaleOut()
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .background(AppTheme.colors.success.copy(alpha = 0.15f))
-                                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.size(8.dp).clip(CircleShape).background(AppTheme.colors.success)
-                                        )
-                                        Text(
-                                            text = "Online / Tracking Active",
-                                            style = AppTheme.typography.label2,
-                                            color = AppTheme.colors.success
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Right Side: Admin Indicator (Online Count)
-                        if (uiState.isAdmin) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF0F172A).copy(alpha = 0.8f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.1f), CircleShape)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF10B981)))
-                                    androidx.compose.material3.Text("${uiState.onlineAgentsCount} Live", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-
-
-                    // ✅ FIXED OVERLAP: Legend inside Managed Stack
-                    AnimatedVisibility(
-                        visible = uiState.isTrackingEnabled || uiState.isAdmin,
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
-                    ) {
-                        // ✅ FIX #5: Optimization - Calculate client counts once when clients list changes.
-                        val clientCounts = remember(uiState.clients) {
-                            mapOf(
-                                VisitStatus.NEVER_VISITED to uiState.clients.count { it.getVisitStatusColor() == VisitStatus.NEVER_VISITED },
-                                VisitStatus.RECENT to uiState.clients.count { it.getVisitStatusColor() == VisitStatus.RECENT },
-                                VisitStatus.MODERATE to uiState.clients.count { it.getVisitStatusColor() == VisitStatus.MODERATE },
-                                VisitStatus.OVERDUE to uiState.clients.count { it.getVisitStatusColor() == VisitStatus.OVERDUE }
-                            )
-                        }
-
-                        EnhancedMapLegend(
-                            isExpanded = isLegendExpanded,
-                            onToggle = { isLegendExpanded = !isLegendExpanded },
-                            clientCounts = clientCounts,
-                            filteredStatuses = filteredStatuses,
-                            onFilterChange = { status ->
-                                filteredStatuses = if (filteredStatuses.contains(status)) {
-                                    filteredStatuses - status
-                                } else {
-                                    filteredStatuses + status
-                                }
-                            },
-                            agentCount = if (uiState.isAdmin) uiState.agents.size else null
-                        )
-                    }
-                }
 
 
 
@@ -1433,10 +1213,8 @@ fun MapScreen(
                         shape = RoundedCornerShape(16.dp)
                     )
                 }
-            }
-        }
 
-        // Expense Sheet Modal
+            // Expense Sheet Modal
         when (activeExpenseType) {
             ExpenseSheetType.SINGLE -> TripExpenseSheet(onDismiss = { activeExpenseType = null })
             ExpenseSheetType.MULTI -> MultiLegTripExpenseSheet(onDismiss = { activeExpenseType = null })
@@ -1569,9 +1347,11 @@ fun MapScreen(
                 }
             },
             containerColor = AppTheme.colors.surface,
-            shape = RoundedCornerShape(16.dp)
         )
     }
+}
+}
+}
 }
 
 
@@ -2336,7 +2116,7 @@ fun AnimatedPermissionPrompt(
 
 @Composable
 private fun TerritoryControlPanel(
-    modifier: Modifier = Modifier.fillMaxWidth(),
+    modifier: Modifier = Modifier.fillMaxWidth().padding(16.dp),
     uiState: MapUiState,
     plottedClientCount: Int,
     mappedClientCount: Int,
@@ -2350,132 +2130,69 @@ private fun TerritoryControlPanel(
     onSelectAgentFilter: (String) -> Unit,
     searchSection: @Composable () -> Unit
 ) {
+    // Elite 2026 HUD Design
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(28.dp),
-        color = Color(0xFF08111D).copy(alpha = 0.92f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-        shadowElevation = 14.dp
+        modifier = modifier
+            .clip(RoundedCornerShape(32.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(32.dp)),
+        color = Color(0xFF0F172A).copy(alpha = 0.9f),
+        shadowElevation = 20.dp
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF0F172A).copy(alpha = 0.98f),
-                            Color(0xFF08111D).copy(alpha = 0.94f)
-                        )
-                    )
-                )
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(AppTheme.colors.primary.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.isAdmin) Icons.Default.Map else Icons.Default.MyLocation,
-                            contentDescription = null,
-                            tint = AppTheme.colors.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = if (uiState.isAdmin) "Territory Command Center" else "Territory Focus",
-                            style = AppTheme.typography.body1,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (uiState.isAdmin) {
-                                "Live team visibility, client coverage, and map filters."
-                            } else {
-                                "Find nearby clients quickly and keep territory tracking clean."
-                            },
-                            style = AppTheme.typography.body3,
-                            color = Color.White.copy(alpha = 0.62f),
-                            fontSize = 11.sp
-                        )
-                    }
+                Column {
+                    Text(
+                        text = if (uiState.isAdmin) "Command HUD" else "Field Scout",
+                        style = AppTheme.typography.h3,
+                        color = Color.White
+                    )
+                    Text(
+                        text = if (uiState.isAdmin) "Live Territory Intel" else "Nearby Opportunities",
+                        style = AppTheme.typography.label2,
+                        color = Color.White.copy(alpha = 0.6f)
+                    )
                 }
-
+                
+                // Pulsing Live Indicator
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(
-                            if (uiState.isTrackingEnabled || uiState.isAdmin) Color(0xFF0F766E).copy(alpha = 0.18f)
-                            else Color(0xFF7F1D1D).copy(alpha = 0.18f)
-                        )
-                        .border(
-                            1.dp,
-                            if (uiState.isTrackingEnabled || uiState.isAdmin) Color(0xFF2DD4BF).copy(alpha = 0.4f)
-                            else Color(0xFFF87171).copy(alpha = 0.4f),
-                            RoundedCornerShape(999.dp)
-                        )
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF10B981).copy(alpha = 0.1f))
+                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.3f), CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (uiState.isTrackingEnabled || uiState.isAdmin) Color(0xFF2DD4BF)
-                                    else Color(0xFFF87171)
-                                )
-                        )
-                        Text(
-                            text = if (uiState.isTrackingEnabled || uiState.isAdmin) "Map live" else "Tracking off",
-                            style = AppTheme.typography.label2,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF10B981)))
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                TerritoryMetricCard(
+            // HUD Metric Pods (Elite Style)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HUDMetricPod(
                     modifier = Modifier.weight(1f),
-                    label = if (uiState.isAdmin) "Plotted" else "In View",
-                    value = plottedClientCount.toString(),
-                    icon = if (clientsVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                    accent = Color(0xFF38BDF8)
+                    label = if (uiState.isAdmin) "Live Team" else "Nearby",
+                    value = if (uiState.isAdmin) liveAgentCount.toString() else plottedClientCount.toString(),
+                    color = Color(0xFF3B82F6)
                 )
-                TerritoryMetricCard(
+                HUDMetricPod(
                     modifier = Modifier.weight(1f),
                     label = "Mapped",
                     value = mappedClientCount.toString(),
-                    icon = Icons.Default.Place,
-                    accent = Color(0xFF34D399)
+                    color = Color(0xFF10B981)
                 )
-                TerritoryMetricCard(
+                HUDMetricPod(
                     modifier = Modifier.weight(1f),
-                    label = if (uiState.isAdmin) "Live Agents" else "Overdue",
-                    value = if (uiState.isAdmin) liveAgentCount.toString() else overdueClientCount.toString(),
-                    icon = if (uiState.isAdmin) Icons.Default.People else Icons.Default.Schedule,
-                    accent = if (uiState.isAdmin) Color(0xFFF59E0B) else Color(0xFFFF7A59)
+                    label = if (uiState.isAdmin) "Pending" else "Overdue",
+                    value = if (uiState.isAdmin) hiddenClientsCount.toString() else overdueClientCount.toString(),
+                    color = Color(0xFFF59E0B)
                 )
             }
 
@@ -2558,6 +2275,27 @@ private fun TerritoryControlPanel(
         }
     }
 }
+
+@Composable
+private fun HUDMetricPod(
+    modifier: Modifier = Modifier,
+    label: String,
+    value: String,
+    color: Color
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(color.copy(alpha = 0.08f))
+            .border(1.dp, color.copy(alpha = 0.12f), RoundedCornerShape(20.dp))
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(text = value, style = AppTheme.typography.h3, color = color)
+        Text(text = label, style = AppTheme.typography.label3, color = Color.White.copy(alpha = 0.5f))
+    }
+}
+
 
 @Composable
 private fun TerritoryMetricCard(
@@ -2944,7 +2682,7 @@ private fun calculateNearbyOverdueCounts(
             0
         } else {
             overdueClients.count { client ->
-                calculateDistance(
+                com.bluemix.clients_lead.core.common.utils.LocationUtils.calculateDistanceMeters(
                     agent.latitude,
                     agent.longitude,
                     client.latitude ?: return@count false,
@@ -3185,4 +2923,55 @@ fun AgentRosterItem(
         }
     }
 }
+
+// ✅ Performance: Model for Clustering 2000+ Clients
+data class ClientClusterItem(
+    val client: com.bluemix.clients_lead.domain.model.Client
+) : com.google.maps.android.clustering.ClusterItem {
+    override fun getPosition(): com.google.android.gms.maps.model.LatLng = 
+        com.google.android.gms.maps.model.LatLng(client.latitude ?: 0.0, client.longitude ?: 0.0)
+    override fun getTitle(): String = client.name
+    override fun getSnippet(): String = client.address ?: ""
+    override fun getZIndex(): Float = 1.0f
+}
+
+@Composable
+private fun SearchWidget(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    isSearching: Boolean,
+    onClientSelect: (Client) -> Unit,
+    filteredClients: List<Client>
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        ui.components.textfield.TextField(
+            value = query,
+            onValueChange = onQueryChange,
+            placeholder = { Text("Search clients...", color = AppTheme.colors.textSecondary) },
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(AppTheme.colors.surface),
+            leadingIcon = {
+                if (isSearching) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = AppTheme.colors.primary)
+                } else { Icon(Icons.Default.Search, null, tint = AppTheme.colors.textSecondary) }
+            },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(Icons.Default.Close, null, tint = AppTheme.colors.textSecondary)
+                    }
+                }
+            }
+        )
+        AnimatedVisibility(visible = query.isNotEmpty() && filteredClients.isNotEmpty()) {
+            LazyColumn(modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(16.dp)).background(AppTheme.colors.surface).heightIn(max = 280.dp).border(1.dp, AppTheme.colors.outline.copy(alpha = 0.2f), RoundedCornerShape(16.dp))) {
+                items(filteredClients.take(5)) { client ->
+                    Row(modifier = Modifier.fillMaxWidth().clickable { onClientSelect(client) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.LocationOn, null, tint = AppTheme.colors.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Text(text = client.name, style = AppTheme.typography.body1, color = AppTheme.colors.text)
+                    }
+                }
+            }
+        }
+    }
 }

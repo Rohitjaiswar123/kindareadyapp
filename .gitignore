@@ -81,3 +81,16 @@ lumo.properties
 # Kotlin caches
 # -------------------------------
 .kotlin/
+
+# -------------------------------
+# Extended Android / Firebase
+# -------------------------------
+google-services.json
+GoogleService-Info.plist
+captures/
+.externalNativeBuild/
+.cxx/
+*.hprof
+.gradle-local/
+.gradle_local/
+.gradle_home/

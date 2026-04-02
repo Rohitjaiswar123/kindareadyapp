@@ -7,7 +7,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.runtime.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -48,6 +50,11 @@ fun AdminDashboardScreen(
     onNavigateToMeetingLogs: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    var startAnimation by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        startAnimation = true
+    }
 
     Scaffold(
         topBar = {
@@ -91,27 +98,47 @@ fun AdminDashboardScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    StatCard(
-                        title = "Active",
-                        value = uiState.activeAgentsCount.toString(),
-                        icon = Icons.Default.Bolt,
-                        color = Color(0xFF10B981), // Emerald 500
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatCard(
-                        title = "Verified",
-                        value = "${uiState.gpsVerifiedCount}%",
-                        icon = Icons.Default.Verified,
-                        color = Color(0xFF3B82F6), // Blue 500
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatCard(
-                        title = "Pending",
-                        value = uiState.hiddenClientsCount.toString(),
-                        icon = Icons.Default.Warning,
-                        color = Color(0xFFF59E0B), // Amber 500
-                        modifier = Modifier.weight(1f)
-                    )
+                    AnimatedVisibility(
+                        visible = startAnimation,
+                        enter = fadeIn(animationSpec = tween(600, delayMillis = 100)) + 
+                                slideInVertically(animationSpec = tween(600, delayMillis = 100)) { 20 }
+                    ) {
+                        StatCard(
+                            title = "Active",
+                            value = uiState.activeAgentsCount.toString(),
+                            icon = Icons.Default.Bolt,
+                            color = Color(0xFF10B981), // Emerald 500
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = startAnimation,
+                        enter = fadeIn(animationSpec = tween(600, delayMillis = 250)) + 
+                                slideInVertically(animationSpec = tween(600, delayMillis = 250)) { 20 }
+                    ) {
+                        StatCard(
+                            title = "Verified",
+                            value = "${uiState.gpsVerifiedCount}%",
+                            icon = Icons.Default.Verified,
+                            color = Color(0xFF3B82F6), // Blue 500
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = startAnimation,
+                        enter = fadeIn(animationSpec = tween(600, delayMillis = 400)) + 
+                                slideInVertically(animationSpec = tween(600, delayMillis = 400)) { 20 }
+                    ) {
+                        StatCard(
+                            title = "Pending",
+                            value = uiState.hiddenClientsCount.toString(),
+                            icon = Icons.Default.Warning,
+                            color = Color(0xFFF59E0B), // Amber 500
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
@@ -131,43 +158,67 @@ fun AdminDashboardScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        AdminNavCard(
-                            title = "Live Tracking",
-                            subtitle = "Monitor team movement",
-                            icon = Icons.Default.MyLocation,
-                            onClick = onNavigateToMap,
-                            modifier = Modifier.weight(1f),
-                            accentColor = Color(0xFF3B82F6)
-                        )
-                        AdminNavCard(
-                            title = "History",
-                            subtitle = "Analyze past logs",
-                            icon = Icons.Default.HistoryEdu,
-                            onClick = { onNavigateToReports(null) },
-                            modifier = Modifier.weight(1f),
-                            accentColor = Color(0xFF8B5CF6)
-                        )
+                        AnimatedVisibility(
+                            visible = startAnimation,
+                            enter = fadeIn(animationSpec = tween(600, delayMillis = 550)) +
+                                    slideInVertically(animationSpec = tween(600, delayMillis = 550)) { 30 }
+                        ) {
+                            AdminNavCard(
+                                title = "Live Tracking",
+                                subtitle = "Monitor team movement",
+                                icon = Icons.Default.MyLocation,
+                                onClick = onNavigateToMap,
+                                modifier = Modifier.weight(1f),
+                                accentColor = Color(0xFF3B82F6)
+                            )
+                        }
+                        AnimatedVisibility(
+                            visible = startAnimation,
+                            enter = fadeIn(animationSpec = tween(600, delayMillis = 650)) +
+                                    slideInVertically(animationSpec = tween(600, delayMillis = 650)) { 30 }
+                        ) {
+                            AdminNavCard(
+                                title = "History",
+                                subtitle = "Analyze past logs",
+                                icon = Icons.Default.HistoryEdu,
+                                onClick = { onNavigateToReports(null) },
+                                modifier = Modifier.weight(1f),
+                                accentColor = Color(0xFF8B5CF6)
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        AdminNavCard(
-                            title = "Team",
-                            subtitle = "Manage permissions",
-                            icon = Icons.Default.AdminPanelSettings,
-                            onClick = onNavigateToUsers,
-                            modifier = Modifier.weight(1f),
-                            accentColor = Color(0xFF10B981)
-                        )
-                        AdminNavCard(
-                            title = "Clients",
-                            subtitle = "Service database",
-                            icon = Icons.Default.AutoGraph,
-                            onClick = onNavigateToClientServices,
-                            modifier = Modifier.weight(1f),
-                            accentColor = Color(0xFFF59E0B)
-                        )
+                        AnimatedVisibility(
+                            visible = startAnimation,
+                            enter = fadeIn(animationSpec = tween(600, delayMillis = 750)) +
+                                    slideInVertically(animationSpec = tween(600, delayMillis = 750)) { 30 }
+                        ) {
+                            AdminNavCard(
+                                title = "Team",
+                                subtitle = "Manage permissions",
+                                icon = Icons.Default.AdminPanelSettings,
+                                onClick = onNavigateToUsers,
+                                modifier = Modifier.weight(1f),
+                                accentColor = Color(0xFF10B981)
+                            )
+                        }
+                        AnimatedVisibility(
+                            visible = startAnimation,
+                            enter = fadeIn(animationSpec = tween(600, delayMillis = 850)) +
+                                    slideInVertically(animationSpec = tween(600, delayMillis = 850)) { 30 }
+                        ) {
+                            AdminNavCard(
+                                title = "Clients",
+                                subtitle = "Service database",
+                                icon = Icons.Default.AutoGraph,
+                                onClick = onNavigateToClientServices,
+                                modifier = Modifier.weight(1f),
+                                accentColor = Color(0xFFF59E0B)
+                            )
+                        }
                     }
                 }
             }
@@ -300,13 +351,13 @@ private fun StatCard(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(28.dp))
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(color.copy(alpha = 0.15f), color.copy(alpha = 0.05f))
+                    colors = listOf(color.copy(alpha = 0.1f), color.copy(alpha = 0.05f))
                 )
             )
-            .border(1.dp, color.copy(alpha = 0.2f), RoundedCornerShape(24.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(28.dp))
             .padding(16.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -327,10 +378,9 @@ private fun StatCard(
             Column {
                 Text(
                     text = value,
-                    style = AppTheme.typography.h2,
+                    style = AppTheme.typography.h1,
                     color = Color.White,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 24.sp
+                    fontWeight = FontWeight.ExtraBold
                 )
                 Text(
                     text = title,
@@ -364,23 +414,21 @@ private fun AdminNavCard(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = accentColor,
+                tint = accentColor.copy(alpha = 0.7f),
                 modifier = Modifier.size(28.dp)
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = title,
-                style = AppTheme.typography.h4,
+                style = AppTheme.typography.h4.copy(fontWeight = FontWeight.Bold),
                 color = Color.White,
-                fontWeight = FontWeight.Bold,
                 fontSize = 17.sp
             )
             Text(
                 text = subtitle,
-                style = AppTheme.typography.body3,
+                style = AppTheme.typography.body3.copy(lineHeight = 15.sp),
                 color = Color.White.copy(alpha = 0.4f),
-                fontSize = 11.sp,
-                lineHeight = 15.sp
+                fontSize = 11.sp
             )
         }
     }

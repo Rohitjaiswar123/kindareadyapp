@@ -118,10 +118,11 @@ fun AnimatedClientBottomSheet(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp)
-            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-            .background(AppTheme.colors.surface)
-            .padding(20.dp)
+            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 8.dp)
+            .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(32.dp))
+            .clip(RoundedCornerShape(32.dp))
+            .background(Color(0xFF0F172A).copy(alpha = 0.95f))
+            .padding(24.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(
@@ -133,7 +134,7 @@ fun AnimatedClientBottomSheet(
                     androidx.compose.material3.Text(
                         text = client.name,
                         style = AppTheme.typography.h3,
-                        color = AppTheme.colors.text,
+                        color = Color.White,
                         fontWeight = FontWeight.Bold
                     )
                     androidx.compose.material3.Text(
